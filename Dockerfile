@@ -18,6 +18,7 @@ RUN mkdir /app/geoip && python3 -m geogate.geoip fetch /app/geoip/country.mmdb >
 
 FROM base
 COPY --from=geoip /app/geoip /app/geoip
+COPY NOTICE /app/geoip/NOTICE
 ARG APP_VERSION=dev
 RUN echo "$APP_VERSION" > /app/version.txt
 # Any user: the compose file sets the project's.

@@ -186,6 +186,7 @@ class ServerTest(unittest.TestCase):
         self.ask("/block/RU,CN", "203.0.113.1")
         self.assertEqual(status, 403)
         self.assertIn("not available in your country", body)
+        self.assertIn("IP Geolocation by DB-IP: https://db-ip.com", body)
         self.assertEqual(self.logs.getvalue().count("refused"), 0)  # counted, not logged one by one
         self.refusals.report()
         self.assertIn("refused CN -: 1\nrefused RU shop.examplex: 3\n", self.logs.getvalue())

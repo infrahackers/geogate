@@ -68,6 +68,13 @@ While geogate is down, the routes that use it give an error. Docker restarts the
 it hangs: the health check then only marks it unhealthy, and Traefik waits 30 seconds per request before its error.
 Restart it by hand then.
 
+## The country database
+
+DB-IP's IP to Country Lite is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which asks for
+credit to DB-IP: the refusal text ends with "IP Geolocation by DB-IP: https://db-ip.com", and the image has the
+database with `NOTICE` next to it (`/app/geoip/NOTICE`). The data comes as is: DB-IP calls the Lite database less
+accurate than its paid one, so a visitor can now and then get the wrong country.
+
 ## Development
 
 ```sh
