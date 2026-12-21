@@ -1,24 +1,27 @@
 """The country of an IP address, from a MaxMind DB file (.mmdb) such as DB-IP's free "IP to Country Lite"
 (https://db-ip.com, CC BY 4.0). Standard library only: the file is memory-mapped, so forked processes share it.
+The reader comes from infrahackers/magpie; the download here is streamed, with lower limits, and says its month.
 
     python3 -m geogate.geoip fetch <path> [<month>]    download that month's DB-IP database (default: this
-                                                     month, else the one before) and check it
+                                                     month, else the one before), check it and print its month
     python3 -m geogate.geoip <path> <address>...      look up addresses
 """
 import datetime as dt
-import gzip
-import io
 import ipaddress
 import mmap
 import os
 import re
 import sys
 import tempfile
+import time
 import urllib.request
+import zlib
+from typing import BinaryIO
 
 METADATA_MARKER = b"\xab\xcd\xefMaxMind.com"
 URL = "https://download.db-ip.com/free/dbip-country-lite-{month}.mmdb.gz"
-MAX_DOWNLOAD = 64 * 1024 * 1024
+# The largest download: DB-IP's compressed country database is about 4 MB.
+MAX_DOWNLOAD = 16 * 1024 * 1024
 USER_AGENT = "geogate (+https://github.com/infrahackers/geogate)"
 COUNTRY_RE = re.compile(r"[A-Z]{2}")
 # The most entries a map or array may have: a country's has a few dozen (its name in a few languages).
@@ -26,7 +29,13 @@ MAX_ITEMS = 1000
 # The most values one lookup may decode, pointers included: a country's record needs fewer than 100.
 MAX_DECODED = 10000
 # The largest database to unpack: DB-IP's country database is about 8 MB.
-MAX_DATABASE = 256 * 1024 * 1024
+MAX_DATABASE = 64 * 1024 * 1024
+# How long a download may take in all, and may wait for the next part; and the size of a part.
+DOWNLOAD_SECONDS = 300
+READ_TIMEOUT = 30
+CHUNK = 64 * 1024
+# The prefix of the file a download goes to until it's checked, so one that a kill left behind can be found.
+TEMP_PREFIX = "download-"
 # Addresses whose country every database knows, to check a download.
 CHECKS = {"8.8.8.8": "US", "193.0.6.139": "NL", "2001:67c:2e8::2": "NL"}  # Google DNS; RIPE NCC
 
@@ -82,12 +91,15 @@ class GeoIP:
             return ((b[3] & 0xF0) << 20) | int.from_bytes(b[0:3])
         return int.from_bytes(b[4:8] if bit else b[0:4])
 
-    def country(self, address: str) -> str | None:
+    def country(self, address: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
         """The ISO code of the address's country, or None if it isn't in the database (or isn't an address)."""
-        try:
-            ip = ipaddress.ip_address(address)
-        except ValueError:
-            return None
+        if isinstance(address, str):
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                return None
+        else:
+            ip = address
         if ip.version == 6 and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
         if ip.version == 6 and self.ip_version == 4:
@@ -174,46 +186,79 @@ def check(path: str) -> None:
             raise DatabaseError(f"{path}: {address} is in {geo.country(address)}, not {expected}")
 
 
-def fetch(path: str, month: str | None = None) -> None:
+class HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to another https:// address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise DatabaseError(f"redirected to {newurl[:100]!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+open_url = urllib.request.build_opener(HttpsOnly).open
+
+
+def download(url: str, out: BinaryIO) -> None:
+    """Unpack the gzip file at `url` into `out` as it arrives, within the size and time limits."""
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    # DB-IP refuses Python's own user agent.
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with open_url(request, timeout=READ_TIMEOUT) as response:
+        unpack = zlib.decompressobj(wbits=31)  # gzip
+        received = written = 0
+        while chunk := response.read(CHUNK):
+            received += len(chunk)
+            if received > MAX_DOWNLOAD:
+                raise DatabaseError("larger than expected")
+            if time.monotonic() > deadline:
+                raise DatabaseError(f"took more than {DOWNLOAD_SECONDS} seconds")
+            # At most a part's size unpacked at a time, so a file that unpacks to much more is stopped in time.
+            while chunk:
+                part = unpack.decompress(chunk, CHUNK)
+                written += len(part)
+                if written > MAX_DATABASE:
+                    raise DatabaseError("larger than expected unpacked")
+                out.write(part)
+                chunk = unpack.unconsumed_tail
+        if not unpack.eof:
+            raise DatabaseError("cut off")
+
+
+def fetch(path: str, month: str | None = None) -> str:
     """Download DB-IP's country database of `month` (this month by default, else the month before: a month's
-    file appears on its first days) to `path`, and check it."""
+    file appears on its first days) to `path`, check it, and return the month it is of."""
     today = dt.datetime.now(dt.UTC).date()
     before = today.replace(day=1) - dt.timedelta(days=1)
     months = [month] if month else [today.strftime("%Y-%m"), before.strftime("%Y-%m")]
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
     errors = []
     for m in months:
         url = URL.format(month=m)
         try:
-            # DB-IP refuses Python's own user agent.
-            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(request, timeout=60) as response:
-                compressed = response.read(MAX_DOWNLOAD + 1)
-            if len(compressed) > MAX_DOWNLOAD:
-                raise DatabaseError("larger than expected")
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
+            fd, tmp = tempfile.mkstemp(dir=folder, prefix=TEMP_PREFIX)
             try:
-                with os.fdopen(fd, "wb") as out, gzip.GzipFile(fileobj=io.BytesIO(compressed)) as unpacked:
-                    data = unpacked.read(MAX_DATABASE + 1)
-                    if len(data) > MAX_DATABASE:
-                        raise DatabaseError("larger than expected unpacked")
-                    out.write(data)
+                with os.fdopen(fd, "wb") as out:
+                    download(url, out)
                 check(tmp)
                 os.chmod(tmp, 0o644)
                 os.replace(tmp, path)
             except BaseException:
                 os.unlink(tmp)
                 raise
-            print(f"{url}: {os.path.getsize(path)} bytes in {path}")
-            return
-        except (OSError, EOFError, DatabaseError) as e:
+            sys.stderr.write(f"{url}: {os.path.getsize(path)} bytes in {path}\n")
+            return m
+        except (OSError, zlib.error, DatabaseError) as e:
             errors.append(f"{url}: {e}")
-    raise SystemExit("no GeoIP database:\n  " + "\n  ".join(errors))
+    raise DatabaseError("no GeoIP database: " + "; ".join(errors))
 
 
 if __name__ == "__main__":
     if len(sys.argv) in (3, 4) and sys.argv[1] == "fetch":
-        fetch(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
+        try:
+            print(fetch(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None))
+        except DatabaseError as e:
+            raise SystemExit(str(e)) from e
     elif len(sys.argv) >= 3:
         geo = GeoIP(sys.argv[1])
         for address in sys.argv[2:]:

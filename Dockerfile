@@ -9,14 +9,12 @@ COPY tests /app/tests
 USER 65534:65534
 RUN python3 -m unittest discover -s tests -t .
 
-# DB-IP's free country database (CC BY 4.0) of the month of the build, downloaded and checked, so a new container
-# works before it downloads a newer one. GEOIP_MONTH (YYYY-MM) picks the month and makes Docker download again
-# instead of using its cache.
+# DB-IP's free country database (CC BY 4.0), downloaded and checked, so a new container works before it downloads
+# a newer one: this month's, or the month before's while this month's isn't out yet. month.txt gets the month it
+# is of. A new GEOIP_FRESH (the release sets the run's id) makes Docker download again instead of using its cache.
 FROM base AS geoip
-ARG GEOIP_MONTH=
-RUN python3 -m geogate.geoip fetch /app/geoip/country.mmdb $GEOIP_MONTH \
- && python3 -c 'import datetime, sys; print(sys.argv[1] or datetime.datetime.now(datetime.UTC).strftime("%Y-%m"))' \
-    "$GEOIP_MONTH" > /app/geoip/month.txt
+ARG GEOIP_FRESH=
+RUN python3 -m geogate.geoip fetch /app/geoip/country.mmdb > /app/geoip/month.txt
 
 FROM base
 COPY --from=geoip /app/geoip /app/geoip
@@ -25,6 +23,7 @@ RUN echo "$APP_VERSION" > /app/version.txt
 # Any user: the compose file sets the project's.
 USER 65534:65534
 EXPOSE 8080
+# Docker only marks a hanging container unhealthy; it doesn't restart it.
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"]
+  CMD ["python3", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT', '8080'), timeout=4)"]
 CMD ["python3", "-m", "geogate.server"]

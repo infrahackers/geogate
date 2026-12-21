@@ -4,14 +4,15 @@ import http.client
 import io
 import ipaddress
 import os
+import socket
 import tempfile
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from geogate import server
-from geogate.server import Database, allowed, make_handler, parse_networks, visitor_address
+from geogate.geoip import DatabaseError
+from geogate.server import Database, Refusals, Server, allowed, make_handler, parse_networks, visitor_address
 from tests.mmdb import write_mmdb
 
 NETWORKS = {"192.0.2.0/24": "NL", "198.51.100.0/24": "RU", "203.0.113.0/24": "CN", "2001:db8::/32": "RU"}
@@ -95,6 +96,7 @@ class DatabaseTest(unittest.TestCase):
         def fetch(path, month):
             calls.append(month)
             write_mmdb(path, {"192.0.2.0/24": "BE"})
+            return month
 
         database = Database(self.data, self.builtin)
         december = dt.datetime(2026, 12, 3, tzinfo=dt.UTC)
@@ -111,7 +113,7 @@ class DatabaseTest(unittest.TestCase):
 
         def fetch(path, month):
             calls.append(month)
-            raise SystemExit("no GeoIP database")
+            raise DatabaseError("no GeoIP database: 404")
 
         database = Database(self.data, self.builtin)
         with mock.patch("geogate.geoip.fetch", fetch):
@@ -119,6 +121,14 @@ class DatabaseTest(unittest.TestCase):
             database.refresh(dt.datetime(2026, 12, 1, 1, tzinfo=dt.UTC))  # within RETRY_SECONDS
         self.assertEqual((calls, database.month), (["2026-12"], "2026-11"))
         self.assertIn("still 2026-11", self.logs.getvalue())
+
+    def test_interrupted_downloads_are_removed(self):
+        self.builtin_of("2026-11")
+        leftover = os.path.join(self.data, "download-abc123")
+        with open(leftover, "wb") as f:
+            f.write(b"half")
+        Database(self.data, self.builtin)
+        self.assertFalse(os.path.exists(leftover))
 
     def test_no_download_without_a_data_folder_or_when_current(self):
         self.builtin_of("2026-12")
@@ -139,20 +149,24 @@ class ServerTest(unittest.TestCase):
         self.enterContext(contextlib.redirect_stderr(self.logs))
         database = Database(None, path)
         always = parse_networks("198.51.100.200, 2001:db8:1::/48")
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(database, always))
+        self.refusals = Refusals()
+        self.server = Server(("127.0.0.1", 0), make_handler(database, always, self.refusals, "1.2.3"),
+                             max_connections=4)
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
     def ask(self, path, address=None, method="GET", headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
-        self.addCleanup(connection.close)
-        headers = dict(headers or {})
-        if address:
-            headers["X-Forwarded-For"] = address
-        connection.request(method, path, headers=headers)
-        response = connection.getresponse()
-        return response.status, response.read().decode()
+        try:
+            headers = dict(headers or {})
+            if address:
+                headers["X-Forwarded-For"] = address
+            connection.request(method, path, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.read().decode()
+        finally:
+            connection.close()  # the server allows 4 at a time here
 
     def test_block(self):
         self.assertEqual(self.ask("/block/RU,CN", "198.51.100.1")[0], 403)
@@ -167,15 +181,61 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.ask("/allow/NL", "127.0.0.1")[0], 204)  # not in the database
 
     def test_refusal_text_and_log(self):
-        status, body = self.ask("/block/RU", "198.51.100.1", headers={"X-Forwarded-Host": "shop.example<x>"})
+        for _ in range(3):
+            status, body = self.ask("/block/RU", "198.51.100.1", headers={"X-Forwarded-Host": "shop.example<x>"})
+        self.ask("/block/RU,CN", "203.0.113.1")
         self.assertEqual(status, 403)
         self.assertIn("not available in your country", body)
-        self.assertIn("refused RU shop.examplex", self.logs.getvalue())
+        self.assertEqual(self.logs.getvalue().count("refused"), 0)  # counted, not logged one by one
+        self.refusals.report()
+        self.assertIn("refused CN -: 1\nrefused RU shop.examplex: 3\n", self.logs.getvalue())
         self.assertNotIn("198.51.100.1", self.logs.getvalue())
+        self.refusals.report()
+        self.assertEqual(self.logs.getvalue().count("refused"), 2)  # nothing new
 
     def test_only_the_last_forwarded_address_counts(self):
         self.assertEqual(self.ask("/block/RU", "192.0.2.1, 198.51.100.1")[0], 403)
         self.assertEqual(self.ask("/block/RU", "198.51.100.1, 192.0.2.1")[0], 204)
+
+    def raw(self, data, timeout=5):
+        """What the server answers to these bytes, until it closes the connection or goes quiet."""
+        with socket.create_connection(self.server.server_address, timeout=timeout) as connection:
+            connection.sendall(data)
+            answer = b""
+            try:
+                while chunk := connection.recv(65536):
+                    answer += chunk
+            except TimeoutError:
+                pass
+        return answer.decode()
+
+    def test_the_last_header_line_counts(self):
+        answer = self.raw(b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\n"
+                          b"X-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n")
+        self.assertTrue(answer.startswith("HTTP/1.1 204"), answer)
+
+    def test_a_body_is_not_taken_for_a_request(self):
+        smuggled = b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n"
+        answer = self.raw(b"POST /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\nContent-Length: "
+                          + str(len(smuggled)).encode() + b"\r\n\r\n" + smuggled)
+        self.assertEqual(answer.count("HTTP/1.1 "), 1, answer)
+        self.assertIn("HTTP/1.1 403", answer)
+        self.assertIn("Connection: close", answer)
+
+    def test_http_10_keep_alive_is_answered(self):
+        answer = self.raw(b"GET /block/RU HTTP/1.0\r\nConnection: keep-alive\r\n"
+                          b"X-Forwarded-For: 192.0.2.1\r\n\r\n", timeout=0.5)
+        self.assertIn("Connection: keep-alive", answer)
+
+    def test_busy(self):
+        held = [socket.create_connection(self.server.server_address) for _ in range(4)]
+        for connection in held:
+            self.addCleanup(connection.close)
+        # Nothing sent: the 503 comes at once, and a request it didn't read would make the close a reset.
+        answer = self.raw(b"")
+        self.assertTrue(answer.startswith("HTTP/1.1 503"), answer)
+        for connection in held:
+            connection.close()
 
     def test_always_allowed_addresses(self):
         self.assertEqual(self.ask("/block/RU", "198.51.100.200")[0], 204)
@@ -196,7 +256,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.ask(path, "198.51.100.1")[0], 500, path)
 
     def test_health(self):
-        self.assertEqual(self.ask("/healthz"), (200, "ok 2026-12\n"))
+        self.assertEqual(self.ask("/healthz"), (200, "ok 2026-12 1.2.3\n"))
 
 
 class MainTest(unittest.TestCase):

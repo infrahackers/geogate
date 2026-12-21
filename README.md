@@ -16,21 +16,29 @@ Traefik's `forwardAuth` asks geogate for every request of the route, at an addre
 | --- | --- |
 | `GET /block/RU,CN` | `403` for a visitor from one of these countries, `204` for the rest |
 | `GET /allow/NL,BE` | `204` only for a visitor from these countries, `403` for the rest |
-| `GET /healthz` | `200` with the month of the database in use |
+| `GET /healthz` | `200` with the month of the database in use and the version |
 
 Traefik passes a `204` on to the app, and shows a `403` to the visitor, with a short text in Dutch and English. Any
 other path gives a `500`, so a mistake in the configuration shows at once.
 
-- **The visitor's address** is the last entry of `X-Forwarded-For`, which Traefik sets from the connection itself.
-  Set `trustForwardHeader: false` on the middleware, so a visitor's own `X-Forwarded-For` doesn't reach geogate.
+- **The visitor's address** is the last entry of `X-Forwarded-For` (over all its lines), which Traefik sets from the
+  connection itself. Set `trustForwardHeader: false` on the middleware, so a visitor's own `X-Forwarded-For` doesn't
+  reach geogate. That address is the visitor's only while Traefik takes connections straight from the internet:
+  behind a CDN or load balancer, geogate would judge the proxy's country.
+- **No `forwardBody`:** Traefik must send no request body. geogate doesn't read one, so it closes such a connection;
+  a body it read as the next request could answer for another visitor.
 - **Let through:** an address the database doesn't know (private networks, new ranges), every visitor while there's no
   database, a request without an address, and the addresses and networks in `ALLOW_ADDRESSES`. geogate keeps out the
   bulk of a country's traffic; VPNs get past it, and it guards nothing.
-- **The log** has a line for every refusal with the country and the host, not the address. Requests that get through
-  aren't logged.
+- **The log** has a line per minute for every country and host with refusals, with their number, not the
+  addresses. Requests that get through aren't logged.
 - **The database:** the image has the one of the month it was built. With a writable `DATA_DIR`, geogate downloads the
   new month's there (DB-IP publishes it on the first of the month), checks it, switches to it without a restart and
   removes the old one. A failed download is tried again after six hours; meanwhile the last database stays in use.
+  A download may be 16 MB, 64 MB unpacked, and take 5 minutes.
+- **Load:** up to 200 connections at a time, each in a thread of its own; more get `503` at once. A connection that
+  stays silent for 30 seconds is closed. On a route, put Traefik's per-address limits before geogate, so a flood is
+  stopped before it reaches geogate.
 
 Settings, in the environment:
 
@@ -50,12 +58,15 @@ http:
       forwardAuth:
         address: "http://127.0.0.1:16300/block/RU,CN"
         trustForwardHeader: false
+        maxResponseBodySize: 4096
         authRequestHeaders:
           - X-Forwarded-For
           - X-Forwarded-Host
 ```
 
-While geogate is down, the routes that use it give an error; the container restarts by itself.
+While geogate is down, the routes that use it give an error. Docker restarts the container when it stops, but not when
+it hangs: the health check then only marks it unhealthy, and Traefik waits 30 seconds per request before its error.
+Restart it by hand then.
 
 ## Development
 
@@ -71,6 +82,7 @@ curl -i -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:8080/block/US
 
 ## Releases
 
-A tag `vX.Y.Z` on `main` publishes `ghcr.io/infrahackers/geogate:X.Y.Z` (`.github/workflows/release.yml`). The server
-pins that version in its compose file, and Renovate there proposes a newer one. There's no `latest`. A new
-month's database needs no release; it is downloaded on the server.
+A tag `vX.Y.Z` on a commit of `main` publishes `ghcr.io/infrahackers/geogate:X.Y.Z` (`.github/workflows/release.yml`),
+after the linter and the tests. A tag elsewhere, or a version that exists already, fails: a published version is never
+replaced. The server pins that version in its compose file, and Renovate there proposes a newer one. There's no
+`latest`. A new month's database needs no release; it is downloaded on the server.

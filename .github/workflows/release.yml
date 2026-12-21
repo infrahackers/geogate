@@ -1,7 +1,8 @@
 name: Release
 
-# A tag vX.Y.Z publishes the image ghcr.io/infrahackers/geogate:X.Y.Z. The servers pin that version in their compose
-# file, and Renovate there proposes a new one. Not "latest": a server only runs what it pinned.
+# A tag vX.Y.Z on a commit of main publishes the image ghcr.io/infrahackers/geogate:X.Y.Z. The servers pin that
+# version in their compose file, and Renovate there proposes a new one. Not "latest": a server only runs what it
+# pinned. A version is published once: a tag pushed again for another commit fails, it doesn't replace the image.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -29,12 +30,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The history of main, to check that the tag is on it.
+          fetch-depth: 0
 
-      - name: Set the version
-        id: version
+      - name: Check that the tag is on main
         run: |
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "geoip_month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main: only reviewed commits are released."
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Lint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/ruff" check .
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -50,11 +61,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check that the version is new
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$version" > /dev/null 2>&1; then
+            echo "::error::$IMAGE:$version exists already: tag a new version instead."
+            exit 1
+          fi
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           build-args: |
-            APP_VERSION=${{ steps.version.outputs.version }}
-            GEOIP_MONTH=${{ steps.version.outputs.geoip_month }}
-          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            APP_VERSION=${{ env.version }}
+            GEOIP_FRESH=${{ github.run_id }}
+          tags: ${{ env.IMAGE }}:${{ env.version }}
