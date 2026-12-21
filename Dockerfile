@@ -14,7 +14,7 @@ RUN python3 -m unittest discover -s tests -t .
 # is of. A new GEOIP_FRESH (the release sets the run's id) makes Docker download again instead of using its cache.
 FROM base AS geoip
 ARG GEOIP_FRESH=
-RUN python3 -m geogate.geoip fetch /app/geoip/country.mmdb > /app/geoip/month.txt
+RUN mkdir /app/geoip && python3 -m geogate.geoip fetch /app/geoip/country.mmdb > /app/geoip/month.txt
 
 FROM base
 COPY --from=geoip /app/geoip /app/geoip
