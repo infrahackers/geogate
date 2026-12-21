@@ -41,7 +41,11 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 RULE_RE = re.compile(r"/(block|allow)/([A-Z]{2}(?:,[A-Z]{2}){0,249})")
 DATA_FILE_RE = re.compile(r"country-(\d{4}-\d{2})\.mmdb")
 MONTH_RE = re.compile(r"\d{4}-\d{2}")
-REFUSED = "Deze website is niet beschikbaar in jouw land.\nThis website is not available in your country.\n"
+# The credit DB-IP's licence asks for on pages that use its data.
+REFUSED = (
+    "Deze website is niet beschikbaar in jouw land.\nThis website is not available in your country.\n\n"
+    "IP Geolocation by DB-IP: https://db-ip.com\n"
+)
 # How often a missing month's database is tried again, and how often geogate looks whether one is due.
 RETRY_SECONDS = 6 * 3600
 CHECK_SECONDS = 3600
