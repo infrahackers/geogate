@@ -80,6 +80,7 @@ accurate than its paid one, so a visitor can now and then get the wrong country.
 ```sh
 python3 -m unittest discover -s tests -t .      # the tests
 ruff check .                                    # the linter (requirements-dev.txt)
+ruff format .                                   # the layout; the CI checks it with --check
 python3 -m geogate.geoip fetch <temp>/country.mmdb
 DATA_DIR= BUILTIN_DB=<temp>/country.mmdb PORT=8080 python3 -m geogate.server
 curl -i -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:8080/block/US
