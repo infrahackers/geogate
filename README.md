@@ -18,7 +18,7 @@ Traefik's `forwardAuth` asks geogate for every request of the route, at an addre
 | `GET /allow/NL,BE` | `204` only for a visitor from these countries, `403` for the rest |
 | `GET /healthz` | `200` with the month of the database in use and the version |
 
-Traefik passes a `204` on to the app, and shows a `403` to the visitor, with a short text in Dutch and English. Any
+Traefik passes a `204` on to the app, and an empty `403` on to the visitor: no text and no `Server` header. Any
 other path gives a `500`, so a mistake in the configuration shows at once.
 
 - **The visitor's address** is the last entry of `X-Forwarded-For` (over all its lines), which Traefik sets from the
@@ -71,9 +71,9 @@ Restart it by hand then.
 ## The country database
 
 DB-IP's IP to Country Lite is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which asks for
-credit to DB-IP: the refusal text ends with "IP Geolocation by DB-IP: https://db-ip.com", and the image has the
-database with `NOTICE` next to it (`/app/geoip/NOTICE`). The data comes as is: DB-IP calls the Lite database less
-accurate than its paid one, so a visitor can now and then get the wrong country.
+credit to DB-IP: this README and the code give it, and the image has the database with `NOTICE` next to it
+(`/app/geoip/NOTICE`). The refusal shows the visitor no data from it, only an empty `403`. The data comes as is: DB-IP
+calls the Lite database less accurate than its paid one, so a visitor can now and then get the wrong country.
 
 ## Development
 

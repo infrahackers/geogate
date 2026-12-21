@@ -7,7 +7,7 @@ Traefik asks for every request of a route that uses it, at a path that holds the
     GET /allow/NL,BE     let only visitors from these countries through
     GET /healthz         200 with the month of the country database in use and the version
 
-The answer is 204 (let through) or 403 (refused, with a short text that Traefik shows the visitor). The visitor's
+The answer is 204 (let through) or an empty 403 (refused, which Traefik passes on to the visitor). The visitor's
 address is the last entry of X-Forwarded-For: Traefik's forwardAuth sets it from the connection's own address.
 
 An address that isn't in the database (private networks, new ranges), a missing or broken database, and a
@@ -42,11 +42,6 @@ Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 RULE_RE = re.compile(r"/(block|allow)/([A-Z]{2}(?:,[A-Z]{2}){0,249})")
 DATA_FILE_RE = re.compile(r"country-(\d{4}-\d{2})\.mmdb")
 MONTH_RE = re.compile(r"\d{4}-\d{2}")
-# The credit DB-IP's licence asks for on pages that use its data.
-REFUSED = (
-    "Deze website is niet beschikbaar in jouw land.\nThis website is not available in your country.\n\n"
-    "IP Geolocation by DB-IP: https://db-ip.com\n"
-)
 # How often a missing month's database is tried again, and how often geogate looks whether one is due.
 RETRY_SECONDS = 6 * 3600
 CHECK_SECONDS = 3600
@@ -210,14 +205,18 @@ def make_handler(
     database: Database, always: list[Network], refusals: Refusals, version: str = "dev"
 ) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
-        server_version = "geogate"
-        sys_version = ""
         # Keep-alive: Traefik reuses its connections instead of opening one, and a thread, per request.
         protocol_version = "HTTP/1.1"
         # TCP_NODELAY: on a kept-alive connection the body, written after the headers, would otherwise wait for
         # the client's delayed acknowledgement, 40 ms on Linux.
         disable_nagle_algorithm = True
         timeout = TIMEOUT
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            # As BaseHTTPRequestHandler's, without the Server header: Traefik passes a refusal's headers on to the
+            # visitor, who has no need to know what refused them. Also for its own errors, such as a bad request.
+            self.send_response_only(code, message)
+            self.send_header("Date", self.date_time_string())
 
         def reply(self, status: HTTPStatus, body: str = "") -> None:
             data = body.encode()
@@ -256,7 +255,8 @@ def make_handler(
                 return self.reply(HTTPStatus.NO_CONTENT)
             # No address in the log: the country and the site are enough to see what's refused.
             refusals.add(country, re.sub(r"[^A-Za-z0-9.:-]", "", self.headers.get("X-Forwarded-Host", ""))[:100])
-            return self.reply(HTTPStatus.FORBIDDEN, REFUSED)
+            # Empty: the visitor learns only that they're refused, not why or by what.
+            return self.reply(HTTPStatus.FORBIDDEN)
 
         # Traefik asks with GET unless preserveRequestMethod is set; the answer is the same for every method.
         do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_GET
