@@ -1,0 +1,4 @@
+*
+!geogate/
+!tests/
+**/__pycache__

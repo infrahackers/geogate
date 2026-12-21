@@ -1,0 +1,13 @@
+[project]
+name = "geogate"
+# Not released as a package: the image tags are the versions (vX.Y.Z git tags).
+version = "0"
+description = "A ForwardAuth service for Traefik that refuses visitors by country"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]

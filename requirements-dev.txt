@@ -1,0 +1,2 @@
+# Development tools only; the service itself uses the standard library. Dependabot updates this file.
+ruff==0.17.7

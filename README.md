@@ -1,0 +1,76 @@
+# geogate
+
+A ForwardAuth service for Traefik that refuses visitors by the country of their address. Made for the app server
+wren (`infrahackers` and `martybr` projects), where a route gets it with `blocked_countries` or
+`allowed_countries` in the Ansible repository; the server runs it as the project `geogate`.
+
+Python standard library only. The country database is DB-IP's free
+[IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) (CC BY 4.0, "IP Geolocation by DB-IP");
+the reader is the one from `infrahackers/magpie`.
+
+## How it works
+
+Traefik's `forwardAuth` asks geogate for every request of the route, at an address that holds the rule:
+
+| Request | Answer |
+| --- | --- |
+| `GET /block/RU,CN` | `403` for a visitor from one of these countries, `204` for the rest |
+| `GET /allow/NL,BE` | `204` only for a visitor from these countries, `403` for the rest |
+| `GET /healthz` | `200` with the month of the database in use |
+
+Traefik passes a `204` on to the app, and shows a `403` to the visitor, with a short text in Dutch and English. Any
+other path gives a `500`, so a mistake in the configuration shows at once.
+
+- **The visitor's address** is the last entry of `X-Forwarded-For`, which Traefik sets from the connection itself.
+  Set `trustForwardHeader: false` on the middleware, so a visitor's own `X-Forwarded-For` doesn't reach geogate.
+- **Let through:** an address the database doesn't know (private networks, new ranges), every visitor while there's no
+  database, a request without an address, and the addresses and networks in `ALLOW_ADDRESSES`. geogate keeps out the
+  bulk of a country's traffic; VPNs get past it, and it guards nothing.
+- **The log** has a line for every refusal with the country and the host, not the address. Requests that get through
+  aren't logged.
+- **The database:** the image has the one of the month it was built. With a writable `DATA_DIR`, geogate downloads the
+  new month's there (DB-IP publishes it on the first of the month), checks it, switches to it without a restart and
+  removes the old one. A failed download is tried again after six hours; meanwhile the last database stays in use.
+
+Settings, in the environment:
+
+| Variable | Default | |
+| --- | --- | --- |
+| `PORT` | `8080` | |
+| `DATA_DIR` | `/data` | where the monthly databases go; not writable or empty: no downloads |
+| `BUILTIN_DB` | `/app/geoip/country.mmdb` | the database in the image |
+| `ALLOW_ADDRESSES` | | comma-separated addresses and networks that are always let through |
+
+A Traefik middleware, in the file provider:
+
+```yaml
+http:
+  middlewares:
+    shop-countries:
+      forwardAuth:
+        address: "http://127.0.0.1:16300/block/RU,CN"
+        trustForwardHeader: false
+        authRequestHeaders:
+          - X-Forwarded-For
+          - X-Forwarded-Host
+```
+
+While geogate is down, the routes that use it give an error; the container restarts by itself.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -t .      # the tests
+ruff check .                                    # the linter (requirements-dev.txt)
+python3 -m geogate.geoip fetch <temp>/country.mmdb
+DATA_DIR= BUILTIN_DB=<temp>/country.mmdb PORT=8080 python3 -m geogate.server
+curl -i -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:8080/block/US
+```
+
+`docker build --target test .` runs the tests in the image's own Python.
+
+## Releases
+
+A tag `vX.Y.Z` on `main` publishes `ghcr.io/infrahackers/geogate:X.Y.Z` (`.github/workflows/release.yml`). The server
+pins that version in its compose file, and Renovate there proposes a newer one. There's no `latest`. A new
+month's database needs no release; it is downloaded on the server.

@@ -1,0 +1,19 @@
+version: 2
+
+# The base image and the actions are pinned to digests and commits; this keeps the pins current.
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The linter, in requirements-dev.txt.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
