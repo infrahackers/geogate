@@ -6,6 +6,7 @@ The reader comes from infrahackers/magpie; the download here is streamed, with l
                                                      month, else the one before), check it and print its month
     python3 -m geogate.geoip <path> <address>...      look up addresses
 """
+
 import datetime as dt
 import ipaddress
 import mmap
@@ -82,7 +83,7 @@ class GeoIP:
                 self.ipv4_start = self.record(self.ipv4_start, 0)
 
     def record(self, node: int, bit: int) -> int:
-        b = self.data[node * self.node_bytes:(node + 1) * self.node_bytes]
+        b = self.data[node * self.node_bytes : (node + 1) * self.node_bytes]
         if self.record_size == 24:
             return int.from_bytes(b[3:6] if bit else b[0:3])
         if self.record_size == 28:
@@ -136,7 +137,7 @@ class GeoIP:
         kind = control >> 5
         if kind == 1:  # pointer
             size = (control >> 3) & 3
-            extra = self.data[offset:offset + size + 1]
+            extra = self.data[offset : offset + size + 1]
             if size == 0:
                 target = ((control & 7) << 8) | extra[0]
             elif size == 1:
@@ -153,7 +154,7 @@ class GeoIP:
         size = control & 0x1F
         if size >= 29:
             n = size - 28
-            size = [0, 29, 285, 65821][n] + int.from_bytes(self.data[offset:offset + n])
+            size = [0, 29, 285, 65821][n] + int.from_bytes(self.data[offset : offset + n])
             offset += n
         end = offset + size
         if kind == 2:  # UTF-8 string

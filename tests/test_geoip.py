@@ -19,13 +19,41 @@ class GeoIPTest(unittest.TestCase):
             path = os.path.join(self.tmp.name, f"{record_size}.mmdb")
             write_mmdb(path, self.NETWORKS, record_size)
             geo = GeoIP(path)
-            found = {address: geo.country(address) for address in (
-                "192.0.2.1", "192.0.2.255", "198.51.100.200", "198.51.100.1", "2001:db8:1::5", "2001:db9::1",
-                "203.0.113.7", "203.0.113.8", "::ffff:192.0.2.9", "127.0.0.1", "not an address", "")}
-            self.assertEqual(found, {
-                "192.0.2.1": "NL", "192.0.2.255": "NL", "198.51.100.200": "US", "198.51.100.1": None,
-                "2001:db8:1::5": "DE", "2001:db9::1": None, "203.0.113.7": "JP", "203.0.113.8": None,
-                "::ffff:192.0.2.9": "NL", "127.0.0.1": None, "not an address": None, "": None}, record_size)
+            found = {
+                address: geo.country(address)
+                for address in (
+                    "192.0.2.1",
+                    "192.0.2.255",
+                    "198.51.100.200",
+                    "198.51.100.1",
+                    "2001:db8:1::5",
+                    "2001:db9::1",
+                    "203.0.113.7",
+                    "203.0.113.8",
+                    "::ffff:192.0.2.9",
+                    "127.0.0.1",
+                    "not an address",
+                    "",
+                )
+            }
+            self.assertEqual(
+                found,
+                {
+                    "192.0.2.1": "NL",
+                    "192.0.2.255": "NL",
+                    "198.51.100.200": "US",
+                    "198.51.100.1": None,
+                    "2001:db8:1::5": "DE",
+                    "2001:db9::1": None,
+                    "203.0.113.7": "JP",
+                    "203.0.113.8": None,
+                    "::ffff:192.0.2.9": "NL",
+                    "127.0.0.1": None,
+                    "not an address": None,
+                    "": None,
+                },
+                record_size,
+            )
 
     def test_ipv4_database(self):
         path = os.path.join(self.tmp.name, "v4.mmdb")
@@ -54,9 +82,11 @@ class GeoIPTest(unittest.TestCase):
     def test_nested_pointers_take_little_time(self):
         """250 pointers to 250 pointers to 250 pointers to a string: 15 million values, unless the lookup
         stops early."""
+
         def array(target):
             pointer = bytes([1 << 5 | target >> 8, target & 0xFF])
             return bytes([29, 11 - 7, 250 - 29]) + pointer * 250
+
         data = b"\x41x"  # the string "x" at 0
         for _ in range(3):
             target = len(data) - (503 if len(data) > 2 else 2)
