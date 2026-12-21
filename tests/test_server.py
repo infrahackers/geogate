@@ -181,13 +181,12 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.ask("/allow/NL", "198.51.100.1")[0], 403)
         self.assertEqual(self.ask("/allow/NL", "127.0.0.1")[0], 204)  # not in the database
 
-    def test_refusal_text_and_log(self):
+    def test_empty_refusal_and_log(self):
         for _ in range(3):
             status, body = self.ask("/block/RU", "198.51.100.1", headers={"X-Forwarded-Host": "shop.example<x>"})
         self.ask("/block/RU,CN", "203.0.113.1")
         self.assertEqual(status, 403)
-        self.assertIn("not available in your country", body)
-        self.assertIn("IP Geolocation by DB-IP: https://db-ip.com", body)
+        self.assertEqual(body, "")
         self.assertEqual(self.logs.getvalue().count("refused"), 0)  # counted, not logged one by one
         self.refusals.report()
         self.assertIn("refused CN -: 1\nrefused RU shop.examplex: 3\n", self.logs.getvalue())
@@ -210,6 +209,15 @@ class ServerTest(unittest.TestCase):
             except TimeoutError:
                 pass
         return answer.decode()
+
+    def test_no_server_header(self):
+        refused = self.raw(b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\nConnection: close\r\n\r\n")
+        self.assertIn("HTTP/1.1 403", refused)
+        bad = self.raw(b"NONSENSE\r\n\r\n")
+        self.assertIn(" 400 ", bad)
+        for answer in (refused, bad):
+            self.assertNotIn("server:", answer.lower())
+            self.assertNotIn("python", answer.lower())
 
     def test_the_last_header_line_counts(self):
         answer = self.raw(
