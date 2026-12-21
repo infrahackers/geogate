@@ -19,6 +19,7 @@ of the month it was built; with a writable DATA_DIR, geogate downloads each new 
 without a restart. Settings (environment): PORT (8080), DATA_DIR (/data), BUILTIN_DB
 (/app/geoip/country.mmdb), ALLOW_ADDRESSES (comma-separated addresses or networks).
 """
+
 import datetime as dt
 import glob
 import ipaddress
@@ -205,8 +206,9 @@ class Database:
             time.sleep(CHECK_SECONDS)
 
 
-def make_handler(database: Database, always: list[Network], refusals: Refusals,
-                 version: str = "dev") -> type[BaseHTTPRequestHandler]:
+def make_handler(
+    database: Database, always: list[Network], refusals: Refusals, version: str = "dev"
+) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "geogate"
         sys_version = ""
@@ -269,11 +271,14 @@ class Server(ThreadingHTTPServer):
     # Python's default of 5 waiting connections drops new ones in a burst, and the client only tries again after
     # a second.
     request_queue_size = 128
-    BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"
-            b"Content-Length: 5\r\nRetry-After: 5\r\nConnection: close\r\n\r\nBusy\n")
+    BUSY = (
+        b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Length: 5\r\nRetry-After: 5\r\nConnection: close\r\n\r\nBusy\n"
+    )
 
-    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler],
-                 max_connections: int = MAX_CONNECTIONS) -> None:
+    def __init__(
+        self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], max_connections: int = MAX_CONNECTIONS
+    ) -> None:
         super().__init__(address, handler)
         self.slots = threading.BoundedSemaphore(max_connections)
 

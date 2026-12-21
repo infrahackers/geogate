@@ -1,11 +1,14 @@
 """A MaxMind DB file for the tests (from infrahackers/magpie)."""
+
 import ipaddress
 
 
 def mmdb_value(value):
     """A value in the MaxMind DB data format: maps, strings, booleans (an extended type) and uint32."""
+
     def control(kind, size):
         return bytes([kind << 5 | size]) if kind < 8 else bytes([size, kind - 7])
+
     if isinstance(value, bool):
         return control(14, int(value))
     if isinstance(value, int):
@@ -50,6 +53,7 @@ def write_mmdb(path, networks, record_size=24, ip_version=6):
         if record is None:
             return count
         return record if isinstance(record, int) else count + 16 + offsets[record[1]]
+
     tree = b""
     for left, right in nodes:
         left, right = value(left), value(right)

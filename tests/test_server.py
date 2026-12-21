@@ -150,8 +150,9 @@ class ServerTest(unittest.TestCase):
         database = Database(None, path)
         always = parse_networks("198.51.100.200, 2001:db8:1::/48")
         self.refusals = Refusals()
-        self.server = Server(("127.0.0.1", 0), make_handler(database, always, self.refusals, "1.2.3"),
-                             max_connections=4)
+        self.server = Server(
+            ("127.0.0.1", 0), make_handler(database, always, self.refusals, "1.2.3"), max_connections=4
+        )
         threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -211,21 +212,28 @@ class ServerTest(unittest.TestCase):
         return answer.decode()
 
     def test_the_last_header_line_counts(self):
-        answer = self.raw(b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\n"
-                          b"X-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n")
+        answer = self.raw(
+            b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\n"
+            b"X-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n"
+        )
         self.assertTrue(answer.startswith("HTTP/1.1 204"), answer)
 
     def test_a_body_is_not_taken_for_a_request(self):
         smuggled = b"GET /block/RU HTTP/1.1\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n"
-        answer = self.raw(b"POST /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\nContent-Length: "
-                          + str(len(smuggled)).encode() + b"\r\n\r\n" + smuggled)
+        answer = self.raw(
+            b"POST /block/RU HTTP/1.1\r\nX-Forwarded-For: 198.51.100.1\r\nContent-Length: "
+            + str(len(smuggled)).encode()
+            + b"\r\n\r\n"
+            + smuggled
+        )
         self.assertEqual(answer.count("HTTP/1.1 "), 1, answer)
         self.assertIn("HTTP/1.1 403", answer)
         self.assertIn("Connection: close", answer)
 
     def test_http_10_keep_alive_is_answered(self):
-        answer = self.raw(b"GET /block/RU HTTP/1.0\r\nConnection: keep-alive\r\n"
-                          b"X-Forwarded-For: 192.0.2.1\r\n\r\n", timeout=0.5)
+        answer = self.raw(
+            b"GET /block/RU HTTP/1.0\r\nConnection: keep-alive\r\nX-Forwarded-For: 192.0.2.1\r\n\r\n", timeout=0.5
+        )
         self.assertIn("Connection: keep-alive", answer)
 
     def test_busy(self):

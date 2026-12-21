@@ -38,6 +38,7 @@ class FetchTest(unittest.TestCase):
             if month not in files:
                 raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
             return io.BytesIO(files[month])
+
         return mock.patch.object(geoip, "open_url", open_url)
 
     def leftovers(self):
@@ -73,17 +74,26 @@ class FetchTest(unittest.TestCase):
 
     def test_size_limits(self):
         bomb = gzip.compress(bytes(2 * 1024 * 1024))
-        with mock.patch.object(geoip, "MAX_DATABASE", 1024 * 1024), self.serve({"2026-12": bomb}), \
-                self.assertRaisesRegex(DatabaseError, "larger than expected unpacked"):
+        with (
+            mock.patch.object(geoip, "MAX_DATABASE", 1024 * 1024),
+            self.serve({"2026-12": bomb}),
+            self.assertRaisesRegex(DatabaseError, "larger than expected unpacked"),
+        ):
             geoip.fetch(self.path, "2026-12")
-        with mock.patch.object(geoip, "MAX_DOWNLOAD", 10), self.serve({"2026-12": self.good}), \
-                self.assertRaisesRegex(DatabaseError, "larger than expected"):
+        with (
+            mock.patch.object(geoip, "MAX_DOWNLOAD", 10),
+            self.serve({"2026-12": self.good}),
+            self.assertRaisesRegex(DatabaseError, "larger than expected"),
+        ):
             geoip.fetch(self.path, "2026-12")
         self.assertEqual(self.leftovers(), [])
 
     def test_time_limit(self):
-        with mock.patch.object(geoip, "DOWNLOAD_SECONDS", -1), self.serve({"2026-12": self.good}), \
-                self.assertRaisesRegex(DatabaseError, "took more than"):
+        with (
+            mock.patch.object(geoip, "DOWNLOAD_SECONDS", -1),
+            self.serve({"2026-12": self.good}),
+            self.assertRaisesRegex(DatabaseError, "took more than"),
+        ):
             geoip.fetch(self.path, "2026-12")
 
     def test_redirects_only_to_https(self):
