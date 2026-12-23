@@ -9,6 +9,14 @@ COPY tests /app/tests
 USER 65534:65534
 RUN python3 -m unittest discover -s tests -t .
 
+# ruff, in the image's own Python too, so a runner needs nothing but Docker: docker build --target lint .
+FROM base AS lint
+COPY requirements-dev.txt pyproject.toml /app/
+RUN pip install --no-cache-dir --quiet --require-hashes -r requirements-dev.txt
+COPY tests /app/tests
+USER 65534:65534
+RUN ruff check . && ruff format --check .
+
 # DB-IP's free country database (CC BY 4.0), downloaded and checked, so a new container works before it downloads
 # a newer one: this month's, or the month before's while this month's isn't out yet. month.txt gets the month it
 # is of. A new GEOIP_FRESH (the release sets the run's id) makes Docker download again instead of using its cache.
