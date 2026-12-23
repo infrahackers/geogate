@@ -37,6 +37,10 @@ jobs:
     if: github.event_name == 'push'
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
+    env:
+      # Named per run, so that the last step can remove them: the runner keeps what's left behind.
+      TEST_IMAGE: geogate-test:ci-${{ github.run_id }}-${{ github.run_attempt }}
+      LINT_IMAGE: geogate-lint:ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,7 +48,11 @@ jobs:
 
       # The Dockerfile's test and lint stages: in the image's own Python, so a runner needs only Docker.
       - name: Run the tests
-        run: docker build --target test .
+        run: docker build --target test -t "$TEST_IMAGE" .
 
       - name: Lint
-        run: docker build --target lint .
+        run: docker build --target lint -t "$LINT_IMAGE" .
+
+      - name: Remove the images
+        if: always()
+        run: docker rmi "$TEST_IMAGE" "$LINT_IMAGE" 2> /dev/null || true
