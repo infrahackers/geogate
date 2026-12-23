@@ -95,3 +95,8 @@ A tag `vX.Y.Z` on a commit of `main` publishes `ghcr.io/infrahackers/geogate:X.Y
 after the linter and the tests. A tag elsewhere, or a version that exists already, fails: a published version is never
 replaced. The server pins that version in its compose file, and Renovate there proposes a newer one. There's no
 `latest`. A new month's database needs no release; it is downloaded on the server.
+
+## License
+
+The code is MIT, see [LICENSE](LICENSE). The country database in the image is DB-IP's, under CC BY 4.0 (see
+"The country database" and `NOTICE`). Report a vulnerability privately, see [SECURITY.md](SECURITY.md).
