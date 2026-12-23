@@ -1,8 +1,8 @@
 # geogate
 
-A ForwardAuth service for Traefik that refuses visitors by the country of their address. Made for the app server
-wren (`infrahackers` and `martybr` projects), where a route gets it with `blocked_countries` or
-`allowed_countries` in the Ansible repository; the server runs it as the project `geogate`.
+A ForwardAuth service for Traefik that refuses visitors by the country of their address. Made for our own app
+servers, where a route gets it with `blocked_countries` or `allowed_countries` in the Ansible repository; the server
+runs it as the project `geogate`.
 
 Python standard library only. The country database is DB-IP's free
 [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) (CC BY 4.0, "IP Geolocation by DB-IP");
