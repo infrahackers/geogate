@@ -15,7 +15,7 @@ COPY requirements-dev.txt pyproject.toml /app/
 RUN pip install --no-cache-dir --quiet --require-hashes -r requirements-dev.txt
 COPY tests /app/tests
 USER 65534:65534
-RUN ruff check . && ruff format --check .
+RUN ruff check --no-cache . && ruff format --no-cache --check .
 
 # DB-IP's free country database (CC BY 4.0), downloaded and checked, so a new container works before it downloads
 # a newer one: this month's, or the month before's while this month's isn't out yet. month.txt gets the month it
