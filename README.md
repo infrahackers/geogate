@@ -1,8 +1,8 @@
 # geogate
 
-A ForwardAuth service for Traefik that refuses visitors by the country of their address. Made for the app server
-wren (`infrahackers` and `martybr` projects), where a route gets it with `blocked_countries` or
-`allowed_countries` in the Ansible repository; the server runs it as the project `geogate`.
+A ForwardAuth service for Traefik that refuses visitors by the country of their address. Made for our own app
+servers, where a route gets it with `blocked_countries` or `allowed_countries` in the Ansible repository; the server
+runs it as the project `geogate`.
 
 Python standard library only. The country database is DB-IP's free
 [IP to Country Lite](https://db-ip.com/db/download/ip-to-country-lite) (CC BY 4.0, "IP Geolocation by DB-IP");
@@ -86,7 +86,8 @@ DATA_DIR= BUILTIN_DB=<temp>/country.mmdb PORT=8080 python3 -m geogate.server
 curl -i -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:8080/block/US
 ```
 
-`docker build --target test .` runs the tests in the image's own Python.
+`docker build --target test .` runs the tests in the image's own Python, `docker build --target lint .` ruff (check
+and format). The CI does both: pull requests on GitHub's runner, main and releases on the organisation's own runners.
 
 ## Releases
 

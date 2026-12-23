@@ -2,4 +2,6 @@
 !geogate/
 !tests/
 !NOTICE
+!pyproject.toml
+!requirements-dev.txt
 **/__pycache__
